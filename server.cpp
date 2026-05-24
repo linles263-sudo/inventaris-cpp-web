@@ -2,7 +2,7 @@
 #include <vector>
 #include <string>
 #include <fstream>
-#include <algorithm> // WAJIB buat remove_if
+#include <algorithm>
 #ifdef _WIN32
 #include <winsock2.h>
 #pragma comment(lib, "ws2_32.lib")
@@ -46,7 +46,6 @@ void simpanKeFile() {
 }
 
 void parseForm(const string& body, string& nama, int& stok, double& harga) {
-    // parse sederhana: nama=xxx&stok=yyy&harga=zzz
     size_t p1 = body.find("nama=");
     size_t p2 = body.find("&stok=");
     size_t p3 = body.find("&harga=");
