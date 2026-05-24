@@ -1,18 +1,15 @@
 #include <iostream>
-#include <string>
-#include <cstring>
 #include <vector>
-#include <sstream>
+#include <string>
 #include <fstream>
+#include <algorithm> // WAJIB buat remove_if
 #ifdef _WIN32
-    #include <winsock2.h>
-    #include <ws2tcpip.h>
-    #pragma comment(lib, "ws2_32.lib")
+#include <winsock2.h>
+#pragma comment(lib, "ws2_32.lib")
 #else
-    #include <sys/socket.h>
-    #include <netinet/in.h>
-    #include <unistd.h>
-    #include <stdlib.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 #endif
 
 using namespace std;
@@ -27,133 +24,87 @@ struct Barang {
 vector<Barang> daftarBarang;
 int idCounter = 1;
 
-// File I/O
-void simpanKeFile() {
-    ofstream file("inventaris.txt");
-    for (auto& b : daftarBarang) {
-        file << b.id << "|" << b.nama << "|" << b.stok << "|" << b.harga << "\n";
-    }
-}
+void loadDariFile() {
+    ifstream file("data.txt");
+    if (!file.is_open()) return;
 
-void bacaDariFile() {
-    ifstream file("inventaris.txt");
-    string line;
-    while (getline(file, line)) {
-        if (line.empty()) continue;
-        Barang b;
-        size_t p1 = line.find("|");
-        size_t p2 = line.find("|", p1 + 1);
-        size_t p3 = line.find("|", p2 + 1);
-        b.id = stoi(line.substr(0, p1));
-        b.nama = line.substr(p1 + 1, p2 - p1 - 1);
-        b.stok = stoi(line.substr(p2 + 1, p3 - p2 - 1));
-        b.harga = stod(line.substr(p3 + 1));
+    daftarBarang.clear();
+    Barang b;
+    while (file >> b.id >> b.nama >> b.stok >> b.harga) {
         daftarBarang.push_back(b);
-        idCounter = max(idCounter, b.id + 1);
+        if (b.id >= idCounter) idCounter = b.id + 1;
     }
+    file.close();
 }
 
-// HTML escape sederhana
-string escapeHTML(string s) {
-    string out;
-    for (char c : s) {
-        if (c == '<') out += "&lt;";
-        else if (c == '>') out += "&gt;";
-        else out += c;
-    }
-    return out;
-}
-
-// Kirim response
-void kirimResponse(int sock, string status, string body) {
-    string header = "HTTP/1.1 " + status + "\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: " +
-                    to_string(body.length()) + "\r\nConnection: close\r\n\r\n";
-    string response = header + body;
-    send(sock, response.c_str(), response.length(), 0);
-}
-
-// Halaman utama + form + tabel
-string halamanUtama() {
-    string html = R"(
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>Inventaris Web C++</title>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>
-            body { font-family: Arial, sans-serif; background: #f4f4f4; margin:0; padding:20px; }
-          .container { max-width: 800px; margin:auto; background:white; padding:20px; border-radius:8px; box-shadow:0 2px 5px rgba(0,0,0,0.1); }
-            h2 { color:#333; }
-            input, button { padding:10px; margin:5px 0; width:100%; box-sizing:border-box; }
-            button { background:#28a745; color:white; border:none; cursor:pointer; border-radius:4px; }
-            button.delete { background:#dc3545; }
-            table { width:100%; border-collapse:collapse; margin-top:20px; }
-            th, td { border:1px solid #ddd; padding:10px; text-align:left; }
-            th { background:#28a745; color:white; }
-           .actions a { margin-right:10px; text-decoration:none; color:#007bff; }
-        </style>
-    </head>
-    <body>
-    <div class="container">
-        <h2>📦 Aplikasi Inventaris C++ Web</h2>
-        <form method="POST" action="/tambah">
-            <input type="text" name="nama" placeholder="Nama Barang" required>
-            <input type="number" name="stok" placeholder="Stok" min="0" required>
-            <input type="number" name="harga" placeholder="Harga" min="0" step="100" required>
-            <button type="submit">Tambah Barang</button>
-        </form>
-
-        <h3>Daftar Barang</h3>
-        <table>
-            <tr><th>ID</th><th>Nama</th><th>Stok</th><th>Harga</th><th>Aksi</th></tr>
-    )";
-
+void simpanKeFile() {
+    ofstream file("data.txt");
     for (auto& b : daftarBarang) {
-        html += "<tr><td>" + to_string(b.id) + "</td><td>" + escapeHTML(b.nama) + "</td><td>" +
-                to_string(b.stok) + "</td><td>Rp " + to_string((int)b.harga) + "</td>";
-        html += "<td class='actions'><a href='/hapus?id=" + to_string(b.id) + "'>Hapus</a></td></tr>";
+        file << b.id << " << b.nama << " << b.stok << " << b.harga << "\n";
     }
+    file.close();
+}
 
-    html += "</table></div></body></html>";
+void parseForm(const string& body, string& nama, int& stok, double& harga) {
+    // parse sederhana: nama=xxx&stok=yyy&harga=zzz
+    size_t p1 = body.find("nama=");
+    size_t p2 = body.find("&stok=");
+    size_t p3 = body.find("&harga=");
+
+    if (p1!= string::npos && p2!= string::npos && p3!= string::npos) {
+        nama = body.substr(p1 + 5, p2 - (p1 + 5));
+        stok = stoi(body.substr(p2 + 6, p3 - (p2 + 6)));
+        harga = stod(body.substr(p3 + 7));
+    }
+}
+
+string halamanUtama() {
+    string html = "<!DOCTYPE html><html><head><meta charset='UTF-8'><title>Inventaris</title>";
+    html += "<style>body{font-family:Arial;margin:40px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:12px;text-align:left}th{background:#4CAF50;color:white}input,button{padding:8px;margin:5px}</style>";
+    html += "</head><body><h1>Inventaris Barang</h1>";
+
+    html += "<h2>Tambah Barang</h2>";
+    html += "<form method='POST' action='/tambah'>";
+    html += "Nama: <input type='text' name='nama' required>";
+    html += "Stok: <input type='number' name='stok' required>";
+    html += "Harga: <input type='number' step='0.01' name='harga' required>";
+    html += "<button type='submit'>Tambah</button></form>";
+
+    html += "<h2>Daftar Barang</h2><table><tr><th>ID</th><th>Nama</th><th>Stok</th><th>Harga</th><th>Aksi</th></tr>";
+    for (auto& b : daftarBarang) {
+        html += "<tr><td>" + to_string(b.id) + "</td><td>" + b.nama + "</td><td>" + to_string(b.stok) + "</td><td>" + to_string(b.harga) + "</td>";
+        html += "<td><a href='/hapus?id=" + to_string(b.id) + "'>Hapus</a></td></tr>";
+    }
+    html += "</table></body></html>";
     return html;
 }
 
-// Parse form data x-www-form-urlencoded
-void parseForm(string body, string& nama, int& stok, double& harga) {
-    stringstream ss(body);
-    string item;
-    while (getline(ss, item, '&')) {
-        if (item.find("nama=") == 0) nama = item.substr(5);
-        if (item.find("stok=") == 0) stok = stoi(item.substr(5));
-        if (item.find("harga=") == 0) harga = stod(item.substr(6));
-    }
-    // Decode + jadi spasi
-    for (char& c : nama) if (c == '+') c = ' ';
+void kirimResponse(int sock, const string& status, const string& body) {
+    string res = "HTTP/1.1 " + status + "\r\nContent-Type: text/html\r\nContent-Length: " + to_string(body.length()) + "\r\n\r\n" + body;
+    send(sock, res.c_str(), res.length(), 0);
 }
 
 int main() {
-    bacaDariFile();
+    loadDariFile();
+
+    const char* portEnv = getenv("PORT");
+    int PORT = portEnv? atoi(portEnv) : 8080;
 
     #ifdef _WIN32
-    WSADATA wsaData;
-    WSAStartup(MAKEWORD(2,2), &wsaData);
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2,2), &wsa);
     #endif
 
-    int port = 8080;
-    char* envPort = getenv("PORT");
-    if (envPort) port = atoi(envPort); // Render pakai env PORT
-
     int serverSock = socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in addr;
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
-    addr.sin_port = htons(port);
+    sockaddr_in serverAddr;
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_addr.s_addr = INADDR_ANY;
+    serverAddr.sin_port = htons(PORT);
 
-    bind(serverSock, (sockaddr*)&addr, sizeof(addr));
+    bind(serverSock, (sockaddr*)&serverAddr, sizeof(serverAddr));
     listen(serverSock, 10);
 
-    cout << "Server jalan di port " << port << endl;
+    cout << "Server jalan di port " << PORT << endl;
 
     while (true) {
         int clientSock = accept(serverSock, NULL, NULL);
@@ -182,8 +133,11 @@ int main() {
             size_t pos = req.find("id=");
             if (pos!= string::npos) {
                 int id = stoi(req.substr(pos + 3));
-                daftarBarang.erase(remove_if(daftarBarang.begin(), daftarBarang.end(),
-                    [id](Barang& b){ return b.id == id; }), daftarBarang.end());
+                daftarBarang.erase(
+                    remove_if(daftarBarang.begin(), daftarBarang.end(),
+                              [id](Barang& b){ return b.id == id; }),
+                    daftarBarang.end()
+                );
                 simpanKeFile();
             }
             string redirect = "HTTP/1.1 302 Found\r\nLocation: /\r\n\r\n";
@@ -199,4 +153,11 @@ int main() {
         close(clientSock);
         #endif
     }
+
+    #ifdef _WIN32
+    closesocket(serverSock);
+    WSACleanup();
+    #endif
+
+    return 0;
 }
